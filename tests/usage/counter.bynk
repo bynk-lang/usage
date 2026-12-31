@@ -1,0 +1,118 @@
+suite usage.counter {
+	consumes bynk.cloudflare { TraceEvent, TraceOutcome, TraceRequest }
+
+	type Row = {
+		day: String,
+		actor: String,
+		route: String,
+		outcome: String,
+		total: Int,
+	}
+
+	fn asked(method: String, path: String, status: Int) -> TraceEvent {
+		TraceEvent {
+			outcome: OutcomeOk,
+			scriptName: Some("shop-api"),
+			at: Some(Instant.fromEpochMillis(1799625600000)),
+			request: Some(TraceRequest { method: method, path: path }),
+			status: Some(status),
+		}
+	}
+
+	fn rows() -> Effect[List[String]] given Store {
+		let all <- Store.select[Row](sql"FROM counts ORDER BY day, actor, route, outcome")
+		match all {
+			Ok(list) => list.map((r) => "\(r.day) \(r.actor) [\(r.route)] \(r.outcome) \(r.total)"),
+			Err(_) => unreachable("the table is there"),
+		}
+	}
+
+	case "requests are totalled by actor, declared route and outcome" {
+		let _ <- count.trace([
+			asked("GET", "/health", 200),
+			asked("GET", "/health", 200),
+			asked("GET", "/orders/export", 200),
+			asked("GET", "/orders/export", 401),
+			asked("GET", "/orders", 200),
+		])
+		let stored <- rows()
+		expect stored == [
+			"2027-01-11 Clerk [GET /orders/export] answered 1",
+			"2027-01-11 Clerk [GET /orders/export] refused 1",
+			"2027-01-11 Customer [GET /orders] answered 1",
+			"2027-01-11 Visitor [GET /health] answered 2",
+		]
+	}
+
+	case "a later batch adds to the same total" {
+		let _ <- count.trace([asked("GET", "/health", 200)])
+		let _ <- count.trace([asked("GET", "/health", 200), asked("HEAD", "/health", 200)])
+		let stored <- rows()
+		expect stored == ["2027-01-11 Visitor [GET /health] answered 3"]
+	}
+
+	case "a path's own values are never stored" {
+		let _ <- count.trace([
+			asked("GET", "/orders/secret-value", 200),
+			asked("GET", "/secret-value/x", 404),
+		])
+		let stored <- rows()
+		expect stored == [
+			"2027-01-11 (unknown) [] rejected 1",
+			"2027-01-11 Customer [GET /orders/:id] answered 1",
+		]
+	}
+
+	case "each way a run can end has its outcome" {
+		let _ <- count.trace([
+			asked("GET", "/health", 302),
+			asked("GET", "/health", 403),
+			asked("GET", "/health", 429),
+			asked("GET", "/health", 500),
+			TraceEvent {
+				...asked("GET", "/health", 200),
+				outcome: OutcomeException,
+			},
+			TraceEvent {
+				...asked("GET", "/health", 200),
+				outcome: OutcomeCanceled,
+			},
+		])
+		let stored <- rows()
+		expect stored == [
+			"2027-01-11 Visitor [GET /health] answered 1",
+			"2027-01-11 Visitor [GET /health] cancelled 1",
+			"2027-01-11 Visitor [GET /health] failed 2",
+			"2027-01-11 Visitor [GET /health] refused 1",
+			"2027-01-11 Visitor [GET /health] rejected 1",
+		]
+	}
+
+	case "runs that are not a caller's request are kept apart" {
+		let _ <- count.trace([
+			asked("POST", "/_bynk/agent/total", 200),
+			TraceEvent {
+				...asked("GET", "/health", 200),
+				request: None,
+				status: None,
+			},
+		])
+		let stored <- rows()
+		expect stored == [
+			"2027-01-11 (background) [] answered 1",
+			"2027-01-11 (internal) [] answered 1",
+		]
+	}
+
+	case "a path is read as Bynk's router reads it" {
+		expect matches("/shop/team", "/shop//team/")
+		expect matches("/shop/team", "/sh%6fp/team")
+		expect !matches("/shop/team", "/shop")
+		expect !matches("/shop/team", "/shop/%zz")
+		expect matches("/", "/")
+	}
+
+	case "every route in the table is found under its own actor" {
+		expect Routes.all((r) => routeFor(Routes, r.method, r.path.replace(":", "v")) == Some(r))
+	}
+}

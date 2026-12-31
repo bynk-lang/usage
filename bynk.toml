@@ -1,0 +1,20 @@
+# Counts requests to other Bynk Workers by the kind of caller, the declared route and
+# the outcome. Runs in the same Cloudflare account as the Workers it counts for.
+[project]
+name = "usage"
+version = "0.1.0"
+
+[unstable]
+allow = ["bynk.tail", "bynk.sql.typed"]
+
+[build]
+target = "workers"
+
+# Nobody calls this Worker: Cloudflare hands it finished runs. So it has no address.
+[workers]
+workers_dev = false
+
+# A counted project names this Worker as `foreign("bynk-usage")`.
+[deploy.workers.bynk-usage]
+contexts = ["usage.counter"]
+name = "bynk-usage"

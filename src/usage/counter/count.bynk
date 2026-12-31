@@ -1,0 +1,102 @@
+context usage.counter
+
+uses usage.routes
+consumes bynk { Clock, Logger }
+consumes bynk.cloudflare { D1, Sql, TraceEvent, TraceOutcome, TraceRequest }
+
+// Counting finished runs. The totals are kept in the EU, which can't be changed later.
+capability Store = D1 @jurisdiction("eu")
+
+---
+What a run adds one to.
+---
+type Tally = {
+	day: String,
+	actor: String,
+	route: String,
+	outcome: String,
+}
+
+---
+How a run ended. `refused` is a caller who didn't prove to be the route's actor, or
+wasn't allowed; `rejected` is any other 4xx.
+---
+fn outcomeOf(event: TraceEvent) -> String {
+	match event.outcome {
+		OutcomeOk => match event.status {
+			None => "answered",
+			Some(status) => if status >= 500 {
+				"failed"
+			} else if status == 401 || status == 403 {
+				"refused"
+			} else if status >= 400 { "rejected" } else { "answered" },
+		},
+		OutcomeCanceled => "cancelled",
+		_ => "failed",
+	}
+}
+
+---
+Which row a run counts in. Runs that aren't a caller's request get a row of their own
+kind, so that every run is counted somewhere and the totals can be checked against
+Cloudflare's: `(background)` is a scheduled job, a timer or a queue, `(internal)` is
+Bynk calling one of the Worker's own agents, and `(unknown)` is a path that no route
+in the table takes. Its path isn't kept, because it could hold anything.
+---
+fn tallyOf(event: TraceEvent, now: Instant) -> Tally {
+	let day = event.at.getOrElse(now).toIso().slice(0, 10)
+	let outcome = outcomeOf(event)
+	match event.request {
+		None => Tally {
+			day: day,
+			actor: "(background)",
+			route: "",
+			outcome: outcome,
+		},
+		Some(request) => if request.path.startsWith("/_bynk/") {
+			Tally {
+				day: day,
+				actor: "(internal)",
+				route: "",
+				outcome: outcome,
+			}
+		} else {
+			match routeFor(Routes, request.method, request.path) {
+				None => Tally {
+					day: day,
+					actor: "(unknown)",
+					route: "",
+					outcome: outcome,
+				},
+				Some(r) => Tally {
+					day: day,
+					actor: r.actor,
+					route: "\(r.method) \(r.path)",
+					outcome: outcome,
+				},
+			}
+		},
+	}
+}
+
+fn addSql(t: Tally, n: Int) -> Sql {
+	sql"""
+	INSERT INTO counts (day, actor, route, outcome, total)
+	VALUES (\(t.day), \(t.actor), \(t.route), \(t.outcome), \(n))
+	ON CONFLICT (day, actor, route, outcome) DO UPDATE SET total = total + excluded.total
+	"""
+}
+
+service count from tail {
+	on trace(events: List[TraceEvent]) -> Effect[()] given Clock, Logger, Store {
+		let now <- Clock.now()
+		let tallies = events.map((e) => tallyOf(e, now))
+		tallies.distinct().forEach((t) => {
+			let added <- Store.run(addSql(t, tallies.filter((other) => other == t).length()))
+			match added {
+				Ok(_) => Effect.pure(()),
+				Err(_) => Logger.error("some runs were not counted"),
+			}
+		})
+	}
+}
