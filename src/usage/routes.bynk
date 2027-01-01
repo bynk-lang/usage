@@ -1,0 +1,39 @@
+commons usage.routes
+
+---
+A route a counted Worker declares, and the one actor it is for.
+---
+type Route = {
+	method: String,
+	path: String,
+	actor: String,
+}
+
+---
+A path's parts. As Bynk's own router does, empty ones don't count, so `/orders/` is `/orders`.
+---
+fn parts(path: String) -> List[String] {
+	path.split("/").filter((part) => part != "")
+}
+
+---
+Whether a declared path takes a path that was asked for: as many parts, each the same
+once decoded, or a `:name`.
+---
+fn matches(declared: String, asked: String) -> Bool {
+	let want = parts(declared)
+	let have = parts(asked)
+	want.length() == have.length()
+		&& want
+			.zipWith(have, (w, h) => w.startsWith(":") || h.percentDecode() == Some(w))
+			.all((same) => same)
+}
+
+---
+The first route that takes this request, so `routes` must have the more exact ones
+first, as tools/make-routes.py writes them. A `HEAD` is answered by its `GET` route.
+---
+fn routeFor(routes: List[Route], method: String, path: String) -> Option[Route] {
+	let asked = if method == "HEAD" { "GET" } else { method }
+	routes.find((r) => r.method == asked && matches(r.path, path))
+}
