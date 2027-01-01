@@ -5,11 +5,16 @@ which actor it is `by`, so this needs no tracking code in the Worker it counts.
 
 It is an experiment, and may change or go.
 
+**For now, each copy counts one API.** Cloudflare doesn't say which route or actor a run
+was for, so `deploy.sh` builds in a list read from that API's source. The list is
+temporary. The aim is for a Worker to report its own route and actor, which needs a change
+to Bynk. One copy could then count every Bynk Worker in a Cloudflare account, with no list.
+
 ## What it keeps
 
-One total for each day (UTC), actor, declared route and outcome. It never keeps or logs a
-path, an identity, a header or an address. The database is in the EU, and the Worker has
-no address of its own.
+One total for each day (UTC), Worker, actor, declared route and outcome. It never keeps or
+logs a path, an identity, a header or an address. The database is in the EU, and the
+Worker has no address of its own.
 
 | Outcome | Means |
 | --- | --- |
@@ -58,8 +63,8 @@ tools/known-requests.sh https://api.example.com "7 /health 200" "3 /orders/expor
 In the Cloudflare dashboard, open the D1 database `bynk-usage-store` and its console:
 
 ```sql
-SELECT actor, route, outcome, sum(total) AS total
-FROM counts GROUP BY actor, route, outcome ORDER BY total DESC;
+SELECT worker, actor, route, outcome, sum(total) AS total
+FROM counts GROUP BY worker, actor, route, outcome ORDER BY total DESC;
 ```
 
 ## When the API's routes change

@@ -3,6 +3,7 @@ suite usage.counter {
 
 	type Row = {
 		day: String,
+		worker: String,
 		actor: String,
 		route: String,
 		outcome: String,
@@ -20,9 +21,11 @@ suite usage.counter {
 	}
 
 	fn rows() -> Effect[List[String]] given Store {
-		let all <- Store.select[Row](sql"FROM counts ORDER BY day, actor, route, outcome")
+		let all <- Store.select[Row](sql"FROM counts ORDER BY day, worker, actor, route, outcome")
 		match all {
-			Ok(list) => list.map((r) => "\(r.day) \(r.actor) [\(r.route)] \(r.outcome) \(r.total)"),
+			Ok(list) => list.map(
+				(r) => "\(r.day) \(r.worker) \(r.actor) [\(r.route)] \(r.outcome) \(r.total)"
+			),
 			Err(_) => unreachable("the table is there"),
 		}
 	}
@@ -37,10 +40,10 @@ suite usage.counter {
 		])
 		let stored <- rows()
 		expect stored == [
-			"2027-01-11 Clerk [GET /orders/export] answered 1",
-			"2027-01-11 Clerk [GET /orders/export] refused 1",
-			"2027-01-11 Customer [GET /orders] answered 1",
-			"2027-01-11 Visitor [GET /health] answered 2",
+			"2027-01-11 shop-api Clerk [GET /orders/export] answered 1",
+			"2027-01-11 shop-api Clerk [GET /orders/export] refused 1",
+			"2027-01-11 shop-api Customer [GET /orders] answered 1",
+			"2027-01-11 shop-api Visitor [GET /health] answered 2",
 		]
 	}
 
@@ -48,7 +51,7 @@ suite usage.counter {
 		let _ <- count.trace([asked("GET", "/health", 200)])
 		let _ <- count.trace([asked("GET", "/health", 200), asked("HEAD", "/health", 200)])
 		let stored <- rows()
-		expect stored == ["2027-01-11 Visitor [GET /health] answered 3"]
+		expect stored == ["2027-01-11 shop-api Visitor [GET /health] answered 3"]
 	}
 
 	case "a path's own values are never stored" {
@@ -58,8 +61,23 @@ suite usage.counter {
 		])
 		let stored <- rows()
 		expect stored == [
-			"2027-01-11 (unknown) [] rejected 1",
-			"2027-01-11 Customer [GET /orders/:id] answered 1",
+			"2027-01-11 shop-api (unknown) [] rejected 1",
+			"2027-01-11 shop-api Customer [GET /orders/:id] answered 1",
+		]
+	}
+
+	case "two Workers' totals are kept apart" {
+		let _ <- count.trace([
+			asked("GET", "/health", 200),
+			TraceEvent {
+				...asked("GET", "/health", 200),
+				scriptName: Some("till-api"),
+			},
+		])
+		let stored <- rows()
+		expect stored == [
+			"2027-01-11 shop-api Visitor [GET /health] answered 1",
+			"2027-01-11 till-api Visitor [GET /health] answered 1",
 		]
 	}
 
@@ -80,11 +98,11 @@ suite usage.counter {
 		])
 		let stored <- rows()
 		expect stored == [
-			"2027-01-11 Visitor [GET /health] answered 1",
-			"2027-01-11 Visitor [GET /health] cancelled 1",
-			"2027-01-11 Visitor [GET /health] failed 2",
-			"2027-01-11 Visitor [GET /health] refused 1",
-			"2027-01-11 Visitor [GET /health] rejected 1",
+			"2027-01-11 shop-api Visitor [GET /health] answered 1",
+			"2027-01-11 shop-api Visitor [GET /health] cancelled 1",
+			"2027-01-11 shop-api Visitor [GET /health] failed 2",
+			"2027-01-11 shop-api Visitor [GET /health] refused 1",
+			"2027-01-11 shop-api Visitor [GET /health] rejected 1",
 		]
 	}
 
@@ -99,8 +117,8 @@ suite usage.counter {
 		])
 		let stored <- rows()
 		expect stored == [
-			"2027-01-11 (background) [] answered 1",
-			"2027-01-11 (internal) [] answered 1",
+			"2027-01-11 shop-api (background) [] answered 1",
+			"2027-01-11 shop-api (internal) [] answered 1",
 		]
 	}
 

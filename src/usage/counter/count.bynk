@@ -12,6 +12,7 @@ What a run adds one to.
 ---
 type Tally = {
 	day: String,
+	worker: String,
 	actor: String,
 	route: String,
 	outcome: String,
@@ -45,10 +46,12 @@ in the table takes. Its path isn't kept, because it could hold anything.
 ---
 fn tallyOf(event: TraceEvent, now: Instant) -> Tally {
 	let day = event.at.getOrElse(now).toIso().slice(0, 10)
+	let worker = event.scriptName.getOrElse("(unknown)")
 	let outcome = outcomeOf(event)
 	match event.request {
 		None => Tally {
 			day: day,
+			worker: worker,
 			actor: "(background)",
 			route: "",
 			outcome: outcome,
@@ -56,6 +59,7 @@ fn tallyOf(event: TraceEvent, now: Instant) -> Tally {
 		Some(request) => if request.path.startsWith("/_bynk/") {
 			Tally {
 				day: day,
+				worker: worker,
 				actor: "(internal)",
 				route: "",
 				outcome: outcome,
@@ -64,12 +68,14 @@ fn tallyOf(event: TraceEvent, now: Instant) -> Tally {
 			match routeFor(Routes, request.method, request.path) {
 				None => Tally {
 					day: day,
+					worker: worker,
 					actor: "(unknown)",
 					route: "",
 					outcome: outcome,
 				},
 				Some(r) => Tally {
 					day: day,
+					worker: worker,
 					actor: r.actor,
 					route: "\(r.method) \(r.path)",
 					outcome: outcome,
@@ -81,9 +87,9 @@ fn tallyOf(event: TraceEvent, now: Instant) -> Tally {
 
 fn addSql(t: Tally, n: Int) -> Sql {
 	sql"""
-	INSERT INTO counts (day, actor, route, outcome, total)
-	VALUES (\(t.day), \(t.actor), \(t.route), \(t.outcome), \(n))
-	ON CONFLICT (day, actor, route, outcome) DO UPDATE SET total = total + excluded.total
+	INSERT INTO counts (day, worker, actor, route, outcome, total)
+	VALUES (\(t.day), \(t.worker), \(t.actor), \(t.route), \(t.outcome), \(n))
+	ON CONFLICT (day, worker, actor, route, outcome) DO UPDATE SET total = total + excluded.total
 	"""
 }
 
